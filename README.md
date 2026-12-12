@@ -1,5 +1,7 @@
 # Ansible Tower / Automation Platform Lab
 
+> **This repository is archived.** The lab now lives in [`aws-tf-ec2-labs/ansible-tower`](https://github.com/hf-monteiro/aws-tf-ec2-labs/tree/main/ansible-tower), together with the other EC2 labs and one shared set of modules.
+
 [![CI](https://github.com/hf-monteiro/aws-tf-ansible-tower/actions/workflows/ci.yml/badge.svg)](https://github.com/hf-monteiro/aws-tf-ansible-tower/actions/workflows/ci.yml)
 
 Terraform templates for deploying an Ansible Tower (Red Hat Automation Platform) lab environment on AWS EC2, with a security group and a user data script that installs the Automation Platform setup bundle. Includes example playbooks for domain join and PowerShell execution.
