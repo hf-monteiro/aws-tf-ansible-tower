@@ -2,25 +2,24 @@
 
 [![CI](https://github.com/hf-monteiro/aws-tf-ansible-tower/actions/workflows/ci.yml/badge.svg)](https://github.com/hf-monteiro/aws-tf-ansible-tower/actions/workflows/ci.yml)
 
-Terraform templates for deploying an Ansible Tower (Red Hat Automation Platform) lab environment on AWS EC2, including IAM roles, security groups, and operational setup. Includes example playbooks for domain join and PowerShell execution.
+Terraform templates for deploying an Ansible Tower (Red Hat Automation Platform) lab environment on AWS EC2, with a security group and a user data script that installs the Automation Platform setup bundle. Includes example playbooks for domain join and PowerShell execution.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    subgraph VPC["VPC"]
+    subgraph VPC["VPC (172.31.0.0/16)"]
         subgraph SG["Security Group"]
             EC2["EC2 Instance\nAnsible Tower\n(user_data bootstrap)"]
         end
+        VPCHOSTS["Hosts inside the VPC\n(browser / CLI)"]
     end
 
-    OPS["Operator\n(browser / CLI)"] -- "port 443\nAnsible Tower UI" --> EC2
-    OPS -- "port 22\nSSH" --> EC2
+    OPS["Operator"] -- "port 22\nSSH (0.0.0.0/0, lab only)" --> EC2
+    VPCHOSTS -- "all traffic\nincl. 443 Tower UI" --> EC2
+    BUNDLE["Setup bundle\n(S3 download URL)"] -- "user_data\nwget + setup.sh" --> EC2
 
     EC2 -- "WinRM / SSH" --> TARGETS["Managed Hosts\n(Windows / Linux)"]
-
-    EC2 --> IAM["IAM Role\nEC2 permissions"]
-    EC2 --> S3["S3 Bucket\nPlaybooks / Artifacts"]
 
     subgraph "Ansible Tower Components"
         PRJ["Project\n(playbook source)"]
@@ -32,132 +31,74 @@ flowchart TD
     EC2 --- PRJ & INV & TPL & CRED
 ```
 
+The security group allows SSH from anywhere and all traffic from `172.31.0.0/16` (the default VPC range), so the Tower UI on port 443 is reachable only from inside the VPC. Restrict the SSH rule before using this outside a lab.
+
+The stack also launches a second instance, `<name>-network-interface`, attached to a separately created network interface.
+
 ## Repository Structure
 
 ```
 ├── ansible-tower/
-│   ├── main.tf           # EC2 instance + security group + IAM
-│   ├── user_data.tpl     # Bootstrap script (installs Ansible Tower)
+│   ├── main.tf           # Security group + EC2 instances
+│   ├── user_data.tpl     # Bootstrap script (installs Ansible Automation Platform)
 │   ├── variables.tf      # Input variables
-│   └── outputs.tf        # Output values
+│   ├── outputs.tf        # Output values
+│   └── versions.tf       # Terraform and provider versions
 ├── modules/
-│   ├── ec2_instance/     # EC2 module
+│   ├── ec2_instance/      # EC2 module
 │   └── sg_security_group/ # Security group module
-└── playbooks-examples/
-    ├── join_domain.yml       # Example: join Windows host to AD domain
+└── playbook-examples/
+    ├── join_domain.yml          # Example: join Windows host to AD domain
     └── powershell_execution.yml # Example: run PowerShell on Windows hosts
 ```
 
 ## Prerequisites
 
-- [Terraform](https://learn.hashicorp.com/tutorials/terraform/install-cli) installed
-- [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) configured
+- [Terraform](https://developer.hashicorp.com/terraform/install) 1.5 or later
+- [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) configured with a `default` profile
 - Existing VPC with at least one subnet
-- IAM user with admin permissions
-- Red Hat account with Ansible Tower license (for activation)
+- A self-owned RHEL AMI (the AMI lookup filters on `owners = ["self"]`)
+- The Ansible Automation Platform setup bundle uploaded somewhere the instance can download it; update the URL in `user_data.tpl`
+- Red Hat account with an Ansible Automation Platform subscription (for activation)
 
 ## Variables to Update
+
+All variables have placeholder defaults in `ansible-tower/variables.tf`.
 
 | Variable | Description |
 |----------|-------------|
 | `vpc_id` | Target VPC ID |
 | `subnet_id` | Subnet ID for EC2 placement |
-| `image_id` | AMI ID (use a self-owned or RHEL AMI) |
+| `availability_zone` | Availability zone of that subnet |
+| `image_id` | AMI ID (self-owned RHEL AMI) |
 | `key_name` | EC2 key pair name |
+| `instance_type` | Instance type (default `t3.large`) |
+| `name` | Name tag for the instance and security group |
 | `region` | AWS region |
 
 ## Usage
 
 ```shell
-aws configure
- ```
-2. Run the following terraform command to initialize Terraform modules 
-```shell
- terraform init 
- ```
-3. Run the following terraform command to plan all the infrastructure that terraform will deploy on AWS:
-```shell
- terraform plan 
- ```
-4. Run the following terraform command to deploy all your example modules to AWS.
-```shell
- terraform apply --auto-approve 
- ```
-5. Test all your AWS resources have been created by Terraform.
-
-# Creating Ansible Tower
-
-- To deploy Ansible Tower, we need to deploy IaC module *ansible-tower* using Terraform or terraform.
-
-- After creating Ansible Tower IaC, we can login in the Ansible Tower Console, to activate the software (you will need your Red Hat account, with Ansible Tower license).
-
-- Login credentials are defined on user_data.tpl script within the Ansible Tower module and they can be changed as it requerid.
-
-- Then you would need to activate the Ansible Tower Software.
-
-
-To make Ansible Tower work, we need to create basically 5 things: a project, an inventory, a hosts file, a template and the playbook that you want to run.
-
-#### Project
-
-In the project section, you configure the variables and paths from this project.
-
-
-#### Inventory 
-
-In the inventory, you need to put the name and the IP address of the host you want to configure 
-
-
-#### Template
-
-To configure a new Template, you need have a YAML in the path directory you define on the **Project** section.
-+ **Name**: Name you'll assign to the template.
-+ **Description**: A brief description of what template is doing.
-+ **Inventory**: Inventory you created in the ##Inventory## section
-+ **Project**: Projecto you created in the ##Project## section
-+ **Playbook**: Playbook you're going to run. *(Go to playbook section for more information)*
-+ **Credentials**: Credentials you'll use to execute the template.
-
-
-#### Hosts
-
-The hosts file it's just a name definition to use on the inventory. If you want to add a host, go to add botton and fill as follow:
-+ **Name**: DNS Name or IP Address.
-+ **Inventory**: Inventory which the host will be part
-+ **Description**: A brief description of the host.  
-<br>
-
-### YAML Section
----
-##### Here you can configure a YAML file that define parameters such as: 
-+ hostname
-+ domain
-+ domainuser
-+ userpass
-<br>
-
-### Playbook
-
-For the playbook section, we need to put all the files you want to use on the project, in the path defined on the project step. Examples of playbooks are on *playbook-examples* folder.
-
-
-To execute the playbook, you need to click on the rocket icon and Ansible will execute the template you defined.
-
-
-
-
-
+cd ansible-tower
 terraform init
 terraform plan
-terraform apply --auto-approve
+terraform apply
 ```
 
-After deployment, access the Ansible Tower UI at `https://<EC2_IP>` and activate using your Red Hat account.
+`user_data.tpl` downloads and runs the setup bundle on first boot. It generates the admin and PostgreSQL passwords with `openssl rand` and writes them into the bundle's `inventory` file on the instance; SSH in to read the admin password. For shared environments, inject secrets from SSM Parameter Store or Secrets Manager instead.
 
-### Setting Up Ansible Tower
+After setup finishes, open `https://<EC2_PRIVATE_IP>` from inside the VPC, log in as `admin`, and activate with your Red Hat account.
 
-1. **Project** — configure the playbook repository path and SCM credentials
-2. **Inventory** — add host IP addresses or DNS names
-3. **Credentials** — add SSH, WinRM, or AWS credentials
-4. **Job Template** — link project, inventory, credentials, and playbook
-5. **Run** — click the rocket icon to execute the job template
+## Setting Up Ansible Tower
+
+1. **Project**: configure the playbook repository path and SCM credentials. Put the playbooks you want to run in the path the project points to; examples are in `playbook-examples/`.
+2. **Inventory**: add hosts by DNS name or IP address.
+3. **Credentials**: add SSH, WinRM, or AWS credentials.
+4. **Job Template**: link the project, inventory, credentials, and playbook.
+5. **Run**: click the rocket icon to launch the job template.
+
+The example playbooks take variables such as `hostname`, `domain`, `domainuser` and `userpass`; set them as extra variables on the job template.
+
+## License
+
+Released under the [MIT License](LICENSE). The modules `modules/ec2_instance` and `modules/sg_security_group` are adapted from [terraform-aws-modules](https://github.com/terraform-aws-modules) and remain under the Apache License 2.0; see the `LICENSE` file in each module folder.
